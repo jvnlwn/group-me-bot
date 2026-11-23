@@ -13,8 +13,15 @@ When a poll is created, all members are examined to see if any are entering a ne
 
 ## Data
 
-Ideas:
+Membership join dates are stored in `data/membership-joined-dates-<group-id>.json`.
+Keep these files in Git so Vercel's automatic builds can load them. The existing
+`includeFiles: "actions/**"` configuration in `vercel.json` includes them in the
+deployed functions, where the action imports the file matching the group ID.
 
-- .gitignore the /celebrate/data files. These should just be manually deployed to your vercel server.
+Generate or refresh the files locally and commit the updated JSON before pushing.
+Production requires an existing data file and does not regenerate missing files.
+
+Future ideas:
+
 - add timestamp to data JSON files and use this to warn dev when file is outdated (or about to become outdated). Writing to file should update this timestamp (which either lives in the file name or keyed in the JSON).
 - only add to existing JSONs, don't completely write over?
