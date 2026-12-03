@@ -7,10 +7,10 @@ import { GroupMeAttachment, GroupMeUser } from "../../types"
 
 export type PoetryMode = "rhyme" | "haiku"
 
-const namePlaceholder = "[[name]]"
 const maxMessageLength = 1000
+const maxPoemLength = 240
 const poemSchema = z.object({
-  verses: z.array(z.object({ lines: z.array(z.string()) }))
+  lines: z.array(z.string())
 })
 
 type Reminder = {
@@ -20,29 +20,18 @@ type Reminder = {
 
 // Assemble mentions while inserting names, so duplicate nicknames, substrings,
 // and names containing punctuation cannot accidentally mention the wrong player.
-function renderVerses(
-  verses: string[],
-  users: GroupMeUser[],
-  prefix: string,
-  separator = "\n\n"
-) {
+export function createMentionsReminder(users: GroupMeUser[], prefix = "") {
   const reminder: Reminder = {
     text: prefix ? `${prefix}\n\n` : "",
     mentions: { type: "mentions", loci: [], user_ids: [] }
   }
 
-  verses.forEach((verse, index) => {
-    const parts = verse.split(namePlaceholder)
-    if (parts.length !== 2) {
-      throw new Error("Each verse must contain exactly one name placeholder.")
-    }
-
-    if (index > 0) reminder.text += separator
-    reminder.text += parts[0]
-    const mention = `@${users[index].nickname}`
+  users.forEach((user, index) => {
+    if (index > 0) reminder.text += ", "
+    const mention = `@${user.nickname}`
     reminder.mentions.loci.push([reminder.text.length, mention.length])
-    reminder.mentions.user_ids.push(users[index].user_id)
-    reminder.text += mention + parts[1]
+    reminder.mentions.user_ids.push(user.user_id)
+    reminder.text += mention
   })
 
   if (reminder.text.length > maxMessageLength) {
@@ -51,13 +40,8 @@ function renderVerses(
   return reminder
 }
 
-export function createMentionsReminder(users: GroupMeUser[], prefix = "") {
-  return renderVerses(users.map(() => namePlaceholder), users, prefix, ", ")
-}
-
 export function createFallbackReminder(users: GroupMeUser[], prefix = "") {
-  return renderVerses(
-    users.map(() => namePlaceholder),
+  return createMentionsReminder(
     users,
     [prefix, "Please vote in the soccer poll so we can plan the game!"]
       .filter(Boolean)
@@ -74,6 +58,12 @@ export async function createPoeticReminder({
   mode: PoetryMode
   prefix?: string
 }): Promise<Reminder> {
+  const reminder = createMentionsReminder(users, prefix)
+  const poemBudget = Math.min(maxPoemLength, maxMessageLength - reminder.text.length - 2)
+  if (poemBudget <= 0) {
+    throw new Error("No room for a poem within the single-message character budget.")
+  }
+
   const personaFiles = readdirSync(__dirname).filter((file) =>
     /^instructions-\d+\.md$/.test(file)
   )
@@ -101,8 +91,7 @@ export async function createPoeticReminder({
       instructions,
       input: JSON.stringify({
         mode,
-        players: users.map((user) => ({ name: user.nickname })),
-        max_poem_characters: maxMessageLength - (prefix ? prefix.length + 2 : 0),
+        max_poem_characters: poemBudget,
         correction: validationError
       }),
       text: { format: zodTextFormat(poemSchema, "poll_reminder_poem") },
@@ -114,31 +103,24 @@ export async function createPoeticReminder({
       if (response.status !== "completed" || !response.output_parsed) {
         throw new Error("No complete poem was generated.")
       }
-      const { verses } = poemSchema.parse(response.output_parsed)
-      if (verses.length !== users.length) {
-        throw new Error("Write exactly one verse per player, in input order.")
+      const { lines } = poemSchema.parse(response.output_parsed)
+      const expectedLines = mode === "haiku" ? 3 : 2
+      if (
+        lines.length !== expectedLines ||
+        lines.some((line) => !line.trim() || /[\r\n]/.test(line))
+      ) {
+        throw new Error(
+          `The shared poem must have exactly ${expectedLines} nonempty lines.`
+        )
       }
-      const renderedVerses = verses.map(({ lines }) => {
-        const expectedLines = mode === "haiku" ? 3 : 2
-        if (
-          lines.length !== expectedLines ||
-          lines.some((line) => !line.trim() || /[\r\n]/.test(line))
-        ) {
-          throw new Error(
-            `Each verse must have exactly ${expectedLines} nonempty lines.`
-          )
-        }
-        if (
-          mode === "rhyme" &&
-          !lines.some((line) => /\[\[name\]\][.!?,;:]*$/.test(line.trim()))
-        ) {
-          throw new Error(
-            "Place the name placeholder at the end of a rhyming line."
-          )
-        }
-        return lines.map((line) => line.trim()).join("\n")
-      })
-      return renderVerses(renderedVerses, users, prefix)
+      const poem = lines.map((line) => line.trim()).join("\n")
+      if (poem.includes("[[name]]") || poem.includes("@")) {
+        throw new Error("Write one shared poem without names, mentions, or placeholders.")
+      }
+      if (poem.length > poemBudget) {
+        throw new Error("Poem exceeds the remaining single-message character budget.")
+      }
+      return { ...reminder, text: `${reminder.text}\n\n${poem}` }
     } catch (error) {
       validationError = (error as Error).message
     }

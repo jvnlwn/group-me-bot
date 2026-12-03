@@ -38,17 +38,18 @@ const user = (user_id: string, nickname: string): GroupMeUser => ({
 const sam = user("sam", "Sam")
 const may = user("may", "May")
 const inactive = user("inactive", "Inactive")
-const rhymeVerses = [
-  ["Vote yes or no, join the jam,", "The pitch is calling, [[name]]!"],
-  ["Cast your vote and claim the day,", "The pitch awaits you, [[name]]!"]
+const rhymeLines = [
+  "Cast your vote and clear the way,",
+  "Help us plan our next match day!"
 ]
-const haikuVerses = [
-  ["[[name]], the dawn is near", "Cast your vote upon the breeze", "Boots wait by the door"],
-  ["Soft dew waits for [[name]]", "Let the team know with a vote", "Dawn lights up the pitch"]
+const haikuLines = [
+  "Boots wait by the door",
+  "Cast your vote and let us know",
+  "Will you take the field?"
 ]
-const response = (verses: string[][]) => ({
+const response = (lines: string[]) => ({
   status: "completed",
-  output_parsed: { verses: verses.map((lines) => ({ lines })) }
+  output_parsed: { lines }
 })
 const options = { botId: "test-bot", groupId: "test-group", count: Infinity }
 const command = (text: string): ActionOptions => ({
@@ -76,7 +77,7 @@ beforeEach(() => {
   vi.mocked(getNonPolledUsers).mockResolvedValue([may, inactive, sam])
   vi.mocked(getMemberVote).mockResolvedValue({ sam: [1], may: [-1], inactive: [0] })
   vi.mocked(getCurrentPollResultsText).mockResolvedValue("Current Poll Results: 8 Yes, 2 No")
-  parse.mockResolvedValue(response(rhymeVerses))
+  parse.mockResolvedValue(response(rhymeLines))
 })
 
 afterEach(() => {
@@ -86,17 +87,17 @@ afterEach(() => {
 })
 
 describe("poetic nudges", () => {
-  test.each<{ mode: PoetryMode; verses: string[][] }>([
-    { mode: "rhyme", verses: rhymeVerses },
-    { mode: "haiku", verses: haikuVerses }
-  ])("posts all $mode verses once with inline mentions and a reply", async ({ mode, verses }) => {
-    parse.mockResolvedValue(response(verses))
+  test.each<{ mode: PoetryMode; lines: string[] }>([
+    { mode: "rhyme", lines: rhymeLines },
+    { mode: "haiku", lines: haikuLines }
+  ])("posts one shared $mode poem after all mentions, with a reply", async ({ mode, lines }) => {
+    parse.mockResolvedValue(response(lines))
     await nudge({ ...options, mode, messageId: "command-id" })
 
     expect(parse).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledTimes(1)
     const sent = vi.mocked(post).mock.calls[0][0]
-    expect(sent.text).toBe(verses.map((lines, i) => lines.join("\n").replace("[[name]]", i === 0 ? "@Sam" : "@May")).join("\n\n"))
+    expect(sent.text).toBe(`@Sam, @May\n\n${lines.join("\n")}`)
     expect(sent.text).not.toContain("Inactive")
     expect(sent.attachments).toEqual([
       {
@@ -114,16 +115,16 @@ describe("poetic nudges", () => {
       max_output_tokens: 2000,
       store: false
     })
-    expect(JSON.parse(request.input)).toMatchObject({ mode, players: [{ name: "Sam" }, { name: "May" }] })
+    expect(JSON.parse(request.input)).toEqual({ mode, max_poem_characters: 240, correction: "" })
     expect(request.instructions).toContain("# Identity")
     expect(request.instructions).toContain("# Poll reminder poetry")
     expect(request.instructions).toContain("5/7/5")
   })
 
   test.each(["/nudge 2 haiku", "/nudge haiku 2"])("accepts count and mode in %s", async (text) => {
-    parse.mockResolvedValue(response(haikuVerses))
+    parse.mockResolvedValue(response(haikuLines))
     await action(command(text))
-    expect(JSON.parse(parse.mock.calls[0][0].input)).toMatchObject({ mode: "haiku", players: [{ name: "Sam" }, { name: "May" }] })
+    expect(JSON.parse(parse.mock.calls[0][0].input).mode).toBe("haiku")
     expect(post).toHaveBeenCalledTimes(1)
   })
 
@@ -135,15 +136,15 @@ describe("poetic nudges", () => {
 
   test("automatic nudges can randomly choose rhyme", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0)
-    parse.mockResolvedValue(response([rhymeVerses[0]]))
+    parse.mockResolvedValue(response(rhymeLines))
     await nudge({ ...options, count: 1 })
-    expect(JSON.parse(parse.mock.calls[0][0].input)).toMatchObject({ mode: "rhyme", players: [{ name: "Sam" }] })
+    expect(JSON.parse(parse.mock.calls[0][0].input).mode).toBe("rhyme")
     expect(post).toHaveBeenCalledTimes(1)
   })
 
   test.each([0.5, 0.9, 0.999])("automatic nudges choose haiku, never mentions, for random value %s", async (random) => {
     vi.spyOn(Math, "random").mockReturnValue(random)
-    parse.mockResolvedValue(response(haikuVerses))
+    parse.mockResolvedValue(response(haikuLines))
     await nudge(options)
     expect(JSON.parse(parse.mock.calls[0][0].input).mode).toBe("haiku")
     expect(post).toHaveBeenCalledTimes(1)
@@ -151,34 +152,54 @@ describe("poetic nudges", () => {
 
   test("keeps duplicate, overlapping, and Unicode names mapped to the right IDs", async () => {
     const users = [user("1", "Ann"), user("2", "Anna"), user("3", "Ann"), user("4", "Zoë ⚽️")]
-    parse.mockResolvedValue(response(users.map(() => ["⚽️ Vote and be seen,", "Come join us, [[name]]!"])))
+    parse.mockResolvedValue(response(rhymeLines))
     const result = await createPoeticReminder({ users, mode: "rhyme", prefix: "⚽️ Poll results" })
     expect(result.mentions.user_ids).toEqual(["1", "2", "3", "4"])
     expect(result.mentions.loci.map(([start, length]) => result.text.slice(start, start + length))).toEqual(users.map((u) => `@${u.nickname}`))
     expect(new Set(result.mentions.loci.map(([start]) => start)).size).toBe(4)
+    expect(result.text).toBe(`⚽️ Poll results\n\n@Ann, @Anna, @Ann, @Zoë ⚽️\n\n${rhymeLines.join("\n")}`)
+  })
+
+  test("reserves space for results and mentions when validating the poem budget", async () => {
+    const prefix = "P".repeat(900)
+    const poemBudget = 1000 - `${prefix}\n\n@Sam, @May\n\n`.length
+    parse
+      .mockResolvedValueOnce(response(["x".repeat(poemBudget - 1), "y"]))
+      .mockResolvedValueOnce(response(["x".repeat(poemBudget - 2), "y"]))
+
+    const result = await createPoeticReminder({ users: [sam, may], mode: "rhyme", prefix })
+
+    expect(parse).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(parse.mock.calls[0][0].input).max_poem_characters).toBe(poemBudget)
+    expect(result.text).toHaveLength(1000)
+    expect(result.mentions.loci.map(([start, length]) => result.text.slice(start, start + length))).toEqual(["@Sam", "@May"])
+  })
+
+  test("skips OpenAI when names already consume the message budget", async () => {
+    await expect(createPoeticReminder({ users: [user("sam", "S".repeat(999))], mode: "rhyme" })).rejects.toThrow("No room for a poem")
+    expect(parse).not.toHaveBeenCalled()
   })
 
   test.each([
-    { label: "missing player", verses: [rhymeVerses[0]] },
-    { label: "missing name", verses: [["Vote for the day", "Come out and play"], rhymeVerses[1]] },
-    { label: "duplicate name", verses: [["[[name]] joins the jam", "Vote now, [[name]]"], rhymeVerses[1]] },
-    { label: "name mid-line", verses: [["[[name]], vote now", "Show us how"], rhymeVerses[1]] },
-    { label: "wrong line count", verses: [["Vote now, [[name]]"], rhymeVerses[1]] },
-    { label: "embedded newline", verses: [["Vote\nnow", "Here, [[name]]"], rhymeVerses[1]] },
-    { label: "over budget", verses: [["a".repeat(1000), "Vote, [[name]]"], rhymeVerses[1]] }
-  ])("regenerates a poem with $label before posting", async ({ verses }) => {
-    parse.mockResolvedValueOnce(response(verses)).mockResolvedValueOnce(response(rhymeVerses))
+    { label: "name placeholder", lines: ["Vote for the day,", "Come out, [[name]]!"] },
+    { label: "extra mention", lines: ["Vote for the day,", "Come out, @Sam!"] },
+    { label: "wrong line count", lines: ["Vote today!"] },
+    { label: "blank line", lines: ["Vote today!", "   "] },
+    { label: "embedded newline", lines: ["Vote\nnow", "Come and play"] },
+    { label: "over budget", lines: ["a".repeat(240), "Vote today!"] }
+  ])("regenerates a poem with $label before posting", async ({ lines }) => {
+    parse.mockResolvedValueOnce(response(lines)).mockResolvedValueOnce(response(rhymeLines))
     await nudge({ ...options, mode: "rhyme" })
     expect(parse).toHaveBeenCalledTimes(2)
     expect(JSON.parse(parse.mock.calls[1][0].input).correction).not.toBe("")
     expect(post).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(post).mock.calls[0][0].text).toContain("The pitch is calling, @Sam!")
+    expect(vi.mocked(post).mock.calls[0][0].text).toBe(`@Sam, @May\n\n${rhymeLines.join("\n")}`)
   })
 
   test.each([
     { label: "refusal", result: { status: "completed", output_parsed: null } },
     { label: "incomplete response", result: { status: "incomplete", output_parsed: null } },
-    { label: "invalid verses", result: response([]) }
+    { label: "invalid lines", result: response([]) }
   ])("falls back to one complete reminder after $label", async ({ result }) => {
     parse.mockResolvedValue(result)
     await nudge({ ...options, mode: "rhyme" })
@@ -193,10 +214,9 @@ describe("poetic nudges", () => {
     const users = Array.from({ length: 8 }, (_, i) => user(`player-${i}`, `Player ${i + 1}`))
     vi.mocked(getNonPolledUsers).mockResolvedValue(users)
     vi.mocked(getMemberVote).mockResolvedValue(Object.fromEntries(users.map((u) => [u.user_id, [1]])))
-    const verses = users.map(() => ["[[name]], dawn is near", "Cast your vote upon the breeze", "Boots wait by the door"])
     parse
       .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(response([])), 14_000)))
-      .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(response(verses)), 14_000)))
+      .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(response(haikuLines)), 14_000)))
 
     const delivery = nudge({ ...options, mode: "haiku", includePollResults: true })
     await vi.advanceTimersByTimeAsync(14_000)
@@ -207,19 +227,20 @@ describe("poetic nudges", () => {
 
     expect(post).toHaveBeenCalledTimes(1)
     const sent = vi.mocked(post).mock.calls[0][0]
-    expect(sent.text).toMatch(/^Current Poll Results:/)
+    expect(sent.text).toBe(`Current Poll Results: 8 Yes, 2 No\n\n${users.map((u) => `@${u.nickname}`).join(", ")}\n\n${haikuLines.join("\n")}`)
+    expect(JSON.parse(parse.mock.calls[0][0].input)).toEqual({ mode: "haiku", max_poem_characters: 240, correction: "" })
     expect(sent.attachments?.[0]).toMatchObject({ user_ids: users.map((u) => u.user_id) })
     expect(captureApiError).not.toHaveBeenCalled()
   })
 
-  test("falls back on an OpenAI error and retains results and reply", async () => {
-    parse.mockRejectedValue(new Error("OpenAI unavailable"))
+  test.each(["OpenAI unavailable", "Request timed out."])("falls back once on %s and retains results and reply", async (message) => {
+    parse.mockRejectedValue(new Error(message))
     await nudge({ ...options, mode: "rhyme", includePollResults: true, messageId: "command" })
+    expect(parse).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledTimes(1)
     const sent = vi.mocked(post).mock.calls[0][0]
-    expect(sent.text).toContain("Current Poll Results: 8 Yes, 2 No")
-    expect(sent.text).toContain("@Sam")
-    expect(sent.text).toContain("@May")
+    expect(sent.text).toBe("Current Poll Results: 8 Yes, 2 No\n\nPlease vote in the soccer poll so we can plan the game!\n\n@Sam, @May")
+    expect(sent.attachments?.[0]).toMatchObject({ user_ids: ["sam", "may"] })
     expect(sent.attachments?.[1]).toMatchObject({ type: "reply", reply_id: "command" })
   })
 
@@ -309,12 +330,12 @@ describe("scheduled poll reminders", () => {
     return res
   }
 
-  test("posts results and all verses in one message", async () => {
+  test("posts results, all mentions, and one shared poem in one message", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0)
     await runHandler()
     expect(post).toHaveBeenCalledTimes(1)
     const sent = vi.mocked(post).mock.calls[0][0]
-    expect(sent.text).toMatch(/^Current Poll Results: 8 Yes, 2 No\n\nVote/)
+    expect(sent.text).toBe(`Current Poll Results: 8 Yes, 2 No\n\n@Sam, @May\n\n${rhymeLines.join("\n")}`)
     expect(sent.attachments?.[0]).toEqual({
       type: "mentions",
       user_ids: ["sam", "may"],
@@ -324,11 +345,11 @@ describe("scheduled poll reminders", () => {
 
   test("automatically chooses haiku instead of sparse mentions at the upper random range", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0.9)
-    parse.mockResolvedValue(response(haikuVerses))
+    parse.mockResolvedValue(response(haikuLines))
     await runHandler()
     expect(post).toHaveBeenCalledTimes(1)
     const sent = vi.mocked(post).mock.calls[0][0]
-    expect(sent.text).toBe(`Current Poll Results: 8 Yes, 2 No\n\n${haikuVerses.map((lines, i) => lines.join("\n").replace("[[name]]", i === 0 ? "@Sam" : "@May")).join("\n\n")}`)
+    expect(sent.text).toBe(`Current Poll Results: 8 Yes, 2 No\n\n@Sam, @May\n\n${haikuLines.join("\n")}`)
     expect(sent.attachments?.[0]).toEqual({
       type: "mentions",
       user_ids: ["sam", "may"],
