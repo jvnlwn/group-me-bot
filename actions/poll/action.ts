@@ -6,6 +6,7 @@ import { getActivePoll, getPolls } from "../../lib/poll"
 import { captureGroupMeApiError } from "../../lib/sentry"
 import { ActionFn } from "../../types"
 import { celebrate } from "../celebrate/action"
+import { isSkipMessage, silentSkipText } from "../skip/action"
 
 // Util for creating a poll in a groupme group.
 // The poll is hardcoded to ask if people are coming tomorrow for soccer,
@@ -34,26 +35,19 @@ export async function createPoll({
     throw new Error("An active poll already exists.")
   }
 
-  // Now check for if the next poll should be skipped.
-  // We'll query for a bot message where the attachment contains
-  // the "skip" keyword.
-  const { messages: pinnedMessages } = await getPinnedMessages({
-    groupId
-  })
-  // Find the pinned message with the poll.created event type.
-  const pinnedSkipMessage = pinnedMessages.find((message) => {
-    return (
-      message.sender_type === "bot" &&
-      message.text === "The next poll will be skipped."
-    )
-  })
+  const { messages: pinnedMessages } = await getPinnedMessages({ groupId })
+  const pinnedSkipMessage = pinnedMessages.find(
+    (message) => message.sender_type === "bot" && isSkipMessage(message.text)
+  )
 
   if (pinnedSkipMessage) {
-    await post({
-      botId,
-      text: "Reminder: skipping today's poll.",
-      attachments: [getReplyAttachment(pinnedSkipMessage.id)]
-    })
+    if (pinnedSkipMessage.text !== silentSkipText) {
+      await post({
+        botId,
+        text: "Reminder: skipping today's poll.",
+        attachments: [getReplyAttachment(pinnedSkipMessage.id)]
+      })
+    }
 
     await unpinMessage({
       groupId,

@@ -6,7 +6,7 @@ import nudge from "../../../actions/nudge/action"
 import offset from "../../../actions/offset/action"
 import poll from "../../../actions/poll/action"
 import retry from "../../../actions/retry/action"
-import skip from "../../../actions/skip/action"
+import skip, { isSkipMessage } from "../../../actions/skip/action"
 import post from "../../../bot/post"
 import { getReplyAttachment } from "../../../lib/attachment"
 import {
@@ -55,14 +55,8 @@ export default async function handler(
       // Handle bot messages here.
 
       // Automatically pin the "skip" and "retry" messages.
-      // We'll unpin these messages when the next attempt to
-      // poll occurs (when the bot will send a reminder message about
-      // the poll being skipped, in the "skip" case, or when the
-      // scheduled retry occurs, in the "retry" case).
-      if (
-        data.text === "The next poll will be skipped." ||
-        data.text === "The poll will be retried."
-      ) {
+      // The next poll attempt consumes the pinned instruction.
+      if (isSkipMessage(data.text) || data.text === "The poll will be retried.") {
         await pinMessage({
           groupId,
           messageId: data.id

@@ -27,6 +27,7 @@
 ### Commands
 
 - /poll: creates a yes/no poll.
+- `/skip` skips the next poll and sends a reminder when the poll would normally start. Use `/skip silent` to suppress that reminder. Both commands get an immediate confirmation.
 - /nudge [count] [rhyme|haiku|mentions]: sends one reminder for eligible members who have not voted. Manual commands default to mentions mode and a count of 1; members with no votes in the last 12 polls are excluded, and the existing vote-likelihood ranking determines who is nudged first. `/nudge 8` (or `/nudge 8 mentions`) sends the selected @names separated by commas, without calling OpenAI. `/nudge 3 haiku` mentions three players followed by one shared haiku in the same post.
 
 ### Poetic poll reminders
